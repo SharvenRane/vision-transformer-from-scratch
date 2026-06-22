@@ -1,93 +1,83 @@
-# Vision Transformer From Scratch
+# Vision Transformer from scratch
 
-Vision Transformer (ViT) trained from scratch on CIFAR-100 with architecture ablations
+A clean PyTorch implementation of the Vision Transformer (ViT) built up from
+its individual parts. The goal here is clarity. Every component lives in one
+small module so you can read the forward pass end to end and see exactly how an
+image becomes a sequence of tokens and then a set of class logits.
 
-`vit` `vision-transformer` `from-scratch` `deep-learning` `pytorch`
+## What is inside
 
-## Overview
+The model in `src/vit.py` is assembled from these pieces:
 
-This repository implements a complete pipeline for **vision transformer from scratch**, covering
-data preprocessing, model training, evaluation, and deployment.
+* **Patch embedding.** A single `Conv2d` whose kernel size and stride both
+  equal the patch size. Because the patches do not overlap, the convolution
+  doubles as the patch extractor and the linear projection. A 224 by 224 image
+  with patch size 16 becomes a grid of 14 by 14, which is 196 tokens.
+* **Class token.** One learnable vector is prepended to the patch sequence. Its
+  output state, after the encoder, is the representation that feeds the
+  classifier.
+* **Positional embedding.** A learnable table of shape `(1, num_patches + 1,
+  embed_dim)` is added to the token sequence so the model can reason about where
+  each patch sat in the image.
+* **Transformer encoder.** A stack of pre norm blocks. Each block runs multi
+  head self attention and a position wise MLP, each wrapped in a residual
+  connection with layer normalization applied before the sublayer.
+* **MLP head.** A final layer norm followed by a linear layer that reads the
+  class token and produces one score per class.
 
-## Features
+## Layout
 
-- Clean, modular PyTorch implementation
-- Reproducible experiments with MLflow tracking
-- Comprehensive evaluation with standard benchmarks
-- ONNX export for production deployment
-- Detailed documentation and usage examples
-
-## Installation
-
-```bash
-git clone https://github.com/YOUR_USERNAME/vision-transformer-from-scratch.git
-cd vision-transformer-from-scratch
-pip install -r requirements.txt
+```
+src/        the model and its building blocks
+tests/      pytest behavior checks
+requirements.txt
 ```
 
-## Quick Start
+## Quick start
 
 ```python
-from src.model import Model
-from src.trainer import Trainer
-from src.config import Config
+import torch
+from src.vit import VisionTransformer
 
-config = Config.from_yaml("configs/default.yaml")
-model = Model(config)
-trainer = Trainer(model, config)
-trainer.train()
+model = VisionTransformer(
+    image_size=224,
+    patch_size=16,
+    num_classes=1000,
+    embed_dim=768,
+    depth=12,
+    num_heads=12,
+)
+x = torch.randn(2, 3, 224, 224)
+logits = model(x)        # shape (2, 1000)
 ```
 
-## Project Structure
+The constructor exposes every dimension you would want to vary: image size,
+patch size, channel count, class count, embedding width, depth, head count, and
+the MLP expansion ratio. A small configuration is plenty for experimentation on
+a CPU, and that is exactly what the tests use.
+
+## Tests
+
+The tests are property checks rather than smoke tests. They confirm the output
+shape on a full size `(B, 3, 224, 224)` batch, verify the patch count for
+several image and patch size combinations, check that the class token adds one
+to the sequence length, confirm the attention weights for a token form a proper
+probability distribution, show that a zero initialized pre norm block behaves as
+the identity, and run a backward pass to make sure gradients reach the patch
+projection. They run on CPU with tiny synthetic tensors and download nothing.
+
+Run them with:
 
 ```
-vision-transformer-from-scratch/
-├── src/
-│   ├── model.py        # Model architecture
-│   ├── dataset.py      # Data loading and preprocessing
-│   ├── trainer.py      # Training loop
-│   ├── evaluate.py     # Evaluation metrics
-│   └── utils.py        # Helper utilities
-├── configs/
-│   └── default.yaml    # Default configuration
-├── notebooks/
-│   └── exploration.ipynb
-├── tests/
-│   └── test_model.py
-├── requirements.txt
-└── README.md
+python -m pytest tests/ -q
 ```
 
-## Results
+On the machine where this repo was built, all 16 tests pass in about a second.
 
-| Model | Dataset | Metric | Score |
-|-------|---------|--------|-------|
-| Baseline | Standard | Primary | - |
-| Ours | Standard | Primary | - |
+## Notes
 
-## Usage
-
-```bash
-# Train
-python train.py --config configs/default.yaml
-
-# Evaluate
-python evaluate.py --checkpoint checkpoints/best.pth
-
-# Export to ONNX
-python export.py --checkpoint checkpoints/best.pth
-```
-
-## References
-
-- Relevant papers and resources for vision transformer from scratch
-
-## License
-
-MIT
-
-# update 1
-
-# update 5
-
-# update 13
+The implementation favors readability over raw speed. The attention is the
+plain scaled dot product form written out by hand so the math is visible rather
+than hidden behind a fused kernel. If you want maximum throughput you would swap
+the attention for `torch.nn.functional.scaled_dot_product_attention`, but the
+version here is meant to be read.
